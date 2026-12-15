@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>기숙사 약품 관리 대장</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Noto Sans KR & Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            font-family: 'Noto Sans KR', 'Inter', sans-serif;
+            background-color: #f8fafc;
+        }
+        /* 서명 패드 캔버스 스타일 */
+        #signature-pad {
+            touch-action: none;
+            cursor: crosshair;
+        }
+        /* 스크롤바 커스텀 */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased pb-12">
+
+    <!-- =====================================================================
+         [필수 설정 영역] 
+         구글 Apps Script 웹 앱 배포 후 발급받은 URL을 아래 따옴표 안에 입력하세요.
+         ===================================================================== -->
+    <script>
+        const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbzCPQZemnTXR0jfFXQW2UaHww58hpMhjhpFoTpP1e76eQOCWel4cJOjVdJKWcfTb_Pr/exec"; 
+        // 구글 스프레드시트 원본 주소 (우측 상단 바로가기 버튼 표시용, 선택사항)
+        const DEFAULT_SHEET_URL = "";
+    </script>
+
+    <!-- 상단 네비게이션 바 -->
+    <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="bg-emerald-500 p-2 rounded-xl text-white shadow-sm">
+                    <i data-lucide="pill" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold tracking-tight">기숙사 약품 관리 대장</h1>
+                    <p class="text-xs text-slate-400 hidden sm:block">Google Sheets 실시간 연동 관리 시스템</p>
+                </div>
+            </div>
+            
+            <div class="flex items-center space-x-2 sm:space-x-3">
+                <!-- 구글 시트 연동 상태 표시 -->
+                <div id="sync-status-badge" class="hidden md:flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 border border-slate-700 text-slate-300">
+                    <span id="sync-dot" class="w-2 h-2 rounded-full bg-rose-500"></span>
+                    <span id="sync-text">연동 URL 미설정</span>
+                </div>
+
+                <!-- 새로고침 버튼 -->
+                <button onclick="fetchRecordsFromSheet()" title="구글 시트 데이터 새로고침" class="flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-xl text-sm font-medium transition border border-slate-700">
+                    <i data-lucide="refresh-cw" id="refresh-icon" class="w-4 h-4 text-sky-400"></i>
+                    <span class="hidden sm:inline">새로고침</span>
+                </button>
+
+                <!-- 엑셀/CSV 다운로드 버튼 -->
+                <button onclick="exportToCSV()" class="flex items-center space-x-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl text-sm font-medium transition shadow-sm">
+                    <i data-lucide="download" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">CSV 저장</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 메인 컨테이너 -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+
+        <!-- 상단 요약 대시보드 카드 (3개 항목으로 구성: 최근 근무 사감 제거됨) -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center space-x-4">
+                <div class="p-3 bg-blue-50 text-blue-600 rounded-xl">
+                    <i data-lucide="clipboard-list" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <p class="text-xs font-medium text-slate-500">총 지급 건수</p>
+                    <p id="stat-total" class="text-2xl font-bold text-slate-800">-</p>
+                </div>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center space-x-4">
+                <div class="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+                    <i data-lucide="calendar-check" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <p class="text-xs font-medium text-slate-500">오늘 지급 건수</p>
+                    <p id="stat-today" class="text-2xl font-bold text-slate-800">-</p>
+                </div>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center space-x-4">
+                <div class="p-3 bg-amber-50 text-amber-600 rounded-xl">
+                    <i data-lucide="phone-call" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <p class="text-xs font-medium text-slate-500">학부모 연락 완료</p>
+                    <p id="stat-parent" class="text-2xl font-bold text-slate-800">-</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 2단 레이아웃: 좌측 입력 폼 / 우측 관리 대장 리스트 -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            
+            <!-- [좌측] 약품 지급 입력 폼 (5컬럼) -->
+            <section class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div class="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+                    <div class="flex items-center space-x-2">
+                        <i data-lucide="file-plus-2" class="w-5 h-5 text-emerald-600"></i>
+                        <h2 id="form-title" class="font-bold text-slate-800">새 약품 지급 기록</h2>
+                    </div>
+                    <span id="edit-mode-badge" class="hidden px-2.5 py-0.5 text-xs font-semibold bg-amber-100 text-amber-800 rounded-full">수정 모드</span>
+                </div>
+
+                <form id="medication-form" class="p-6 space-y-5">
+                    <input type="hidden" id="record-id">
+
+                    <!-- 1. 일시 정보 (날짜, 지급 시간) -->
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1.5">지급 날짜 <span class="text-rose-500">*</span></label>
+                            <input type="date" id="input-date" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1.5">지급 시간 <span class="text-rose-500">*</span></label>
+                            <input type="time" id="input-time" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition">
+                        </div>
+                    </div>
+
+                    <!-- 2. 학생 인적사항 (학반 드롭박스, 이름) -->
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1.5">학반 <span class="text-rose-500">*</span></label>
+                            <select id="input-class" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition">
+                                <option value="" disabled selected>학반 선택</option>
+                                <option value="1-1">1-1</option>
+                                <option value="1-2">1-2</option>
+                                <option value="2-1">2-1</option>
+                                <option value="2-2">2-2</option>
+                                <option value="3-1">3-1</option>
+                                <option value="3-2">3-2</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1.5">학생 이름 <span class="text-rose-500">*</span></label>
+                            <input type="text" id="input-student" placeholder="홍길동" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition">
+                        </div>
+                    </div>
+
+                    <!-- 3. 주요 증상 (빠른 선택 태그 + 직접 입력) -->
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1.5">주요 증상 <span class="text-rose-500">*</span></label>
+                        <div class="flex flex-wrap gap-1.5 mb-2">
+                            <button type="button" onclick="addSymptom('두통')" class="px-2.5 py-1 text-xs bg-slate-100 hover:bg-emerald-100 hover:text-emerald-700 text-slate-600 rounded-lg transition">+ 두통</button>
+                            <button type="button" onclick="addSymptom('복통/소화불량')" class="px-2.5 py-1 text-xs bg-slate-100 hover:bg-emerald-100 hover:text-emerald-700 text-slate-600 rounded-lg transition">+ 복통/소화불량</button>
+                            <button type="button" onclick="addSymptom('감기/인후통')" class="px-2.5 py-1 text-xs bg-slate-100 hover:bg-emerald-100 hover:text-emerald-700 text-slate-600 rounded-lg transition">+ 감기/인후통</button>
+                            <button type="button" onclick="addSymptom('발열')" class="px-2.5 py-1 text-xs bg-slate-100 hover:bg-emerald-100 hover:text-emerald-700 text-slate-600 rounded-lg transition">+ 발열</button>
+                            <button type="button" onclick="addSymptom('찰과상/타박상')" class="px-2.5 py-1 text-xs bg-slate-100 hover:bg-emerald-100 hover:text-emerald-700 text-slate-600 rounded-lg transition">+ 찰과상/타박상</button>
+                            <button type="button" onclick="addSymptom('생리통')" class="px-2.5 py-1 text-xs bg-slate-100 hover:bg-emerald-100 hover:text-emerald-700 text-slate-600 rounded-lg transition">+ 생리통</button>
+                        </div>
+                        <input type="text" id="input-symptom" placeholder="증상을 입력하거나 위 버튼을 클릭하세요" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition">
+                    </div>
+
+                    <!-- 4. 약품명 및 지급 수량 -->
+                    <div class="grid grid-cols-3 gap-3">
+                        <div class="col-span-2">
+                            <label class="block text-xs font-bold text-slate-700 mb-1.5">지급 약품명 <span class="text-rose-500">*</span></label>
+                            <input type="text" id="input-medicine" list="medicine-presets" placeholder="예: 타이레놀 500mg" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition">
+                            <datalist id="medicine-presets">
+                                <option value="타이레놀 500mg (해열진통제)">
+                                <option value="닥터베아제(소화제)">
+                                <option value="타이레놀콜드에스(종합감기약)">
+                                <option value="후시딘 / 마데카솔 + 밴드">
+                                <option value="파스">
+
+                            </datalist>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1.5">지급 수량 <span class="text-rose-500">*</span></label>
+                            <input type="text" id="input-quantity" placeholder="예: 1정, 1포" value="1정" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition">
+                        </div>
+                    </div>
+
+                    <!-- 5. 사감 선생님 성함 & 학부모 연락 여부 -->
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1.5">사감 선생님 성함 <span class="text-rose-500">*</span></label>
+                            <input type="text" id="input-supervisor" placeholder="입력자 성함" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1.5">학부모 연락 여부 <span class="text-rose-500">*</span></label>
+                            <select id="input-parent-contact" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition">
+                                <option value="미연락 (경미한 증상)">연락완료(문자/카톡)</option>
+                                <option value="연락 완료 (문자/카톡)">연락 완료 (유선 통화)</option>
+                                <option value="연락 완료 (유선 통화)">미연락</option>
+                                <option value="귀가 조치 / 병원 이송">귀가 조치/병원 이송</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- 6. 기타 메모칸 -->
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1.5">기타 메모 및 특이사항</label>
+                        <textarea id="input-memo" rows="2" placeholder="체온(예: 37.8℃), 알레르기 유무, 추후 관찰 필요 사항 등" class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"></textarea>
+                    </div>
+
+                    <!-- 7. 학생 서명 (터치/마우스 캔버스) -->
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <label class="block text-xs font-bold text-slate-700">학생 수령 서명 <span class="text-rose-500">*</span></label>
+                            <button type="button" onclick="clearSignature()" class="text-xs text-slate-500 hover:text-rose-600 flex items-center space-x-1 transition">
+                                <i data-lucide="eraser" class="w-3.5 h-3.5"></i>
+                                <span>서명 지우기</span>
+                            </button>
+                        </div>
+                        <div class="relative bg-slate-50 border-2 border-dashed border-slate-300 rounded-xl overflow-hidden">
+                            <canvas id="signature-pad" class="w-full h-28 block"></canvas>
+                            <div id="signature-placeholder" class="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-400 text-xs">
+                                이곳에 학생이 직접 서명해 주세요
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 버튼 영역 -->
+                    <div class="pt-2 flex items-center space-x-3">
+                        <button type="button" id="cancel-edit-btn" onclick="resetForm()" class="hidden w-1/3 py-3 px-4 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl text-sm transition">
+                            취소
+                        </button>
+                        <button type="submit" id="submit-btn" class="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm shadow-md shadow-emerald-600/20 flex items-center justify-center space-x-2 transition disabled:opacity-50 disabled:cursor-not-allowed">
+                            <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+                            <span id="submit-btn-text">기록하기</span>
+                        </button>
+                    </div>
+                </form>
+            </section>
+
+            <!-- [우측] 약품 지급 기록 조회 및 관리 테이블 (7컬럼) -->
+            <section class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+                <!-- 검색 및 필터 헤더 -->
+                <div class="bg-slate-50 px-6 py-4 border-b border-slate-200 space-y-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div class="flex items-center space-x-2">
+                            <i data-lucide="list-checks" class="w-5 h-5 text-slate-700"></i>
+                            <h2 class="font-bold text-slate-800">구글 시트 실시간 지급 내역</h2>
+                        </div>
+                        
+                        <!-- 구글 시트 바로가기 버튼 -->
+                        <a id="open-sheet-link" href="#" target="_blank" class="hidden inline-flex items-center space-x-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-lg transition">
+                            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                            <span>구글 스프레드시트 열기</span>
+                        </a>
+                    </div>
+
+                    <!-- 검색창 & 학반/날짜 필터 -->
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <div class="sm:col-span-6 relative">
+                            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-3"></i>
+                            <input type="text" id="search-input" onkeyup="renderRecords()" placeholder="이름, 증상, 약품명, 사감명 검색..." class="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+                        </div>
+                        <div class="sm:col-span-3">
+                            <select id="filter-class" onchange="renderRecords()" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-600 focus:ring-2 focus:ring-emerald-500 outline-none">
+                                <option value="">전체 학반</option>
+                                <option value="1-1">1-1</option>
+                                <option value="1-2">1-2</option>
+                                <option value="2-1">2-1</option>
+                                <option value="2-2">2-2</option>
+                                <option value="3-1">3-1</option>
+                                <option value="3-2">3-2</option>
+                            </select>
+                        </div>
+                        <div class="sm:col-span-3">
+                            <input type="date" id="filter-date" onchange="renderRecords()" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-600 focus:ring-2 focus:ring-emerald-500 outline-none">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 로딩 오버레이 -->
+                <div id="loading-state" class="hidden p-12 text-center space-y-3">
+                    <div class="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                    <p class="text-sm font-medium text-slate-600">구글 스프레드시트 데이터를 불러오는 중입니다...</p>
+                </div>
+
+                <!-- 기록 리스트 -->
+                <div id="records-container" class="divide-y divide-slate-100 max-h-[780px] overflow-y-auto">
+                    <!-- JS로 동적 렌더링 -->
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- 커스텀 삭제 확인 모달 -->
+    <div id="delete-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl border border-slate-200 text-center space-y-4">
+            <div class="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+                <i data-lucide="trash-2" class="w-6 h-6"></i>
+            </div>
+            <div>
+                <h3 class="text-lg font-bold text-slate-800">구글 시트에서 삭제하시겠습니까?</h3>
+                <p class="text-xs text-slate-500 mt-1">삭제된 약품 지급 내역은 구글 스프레드시트에서 영구 삭제되며 복구할 수 없습니다.</p>
+            </div>
+            <div class="flex space-x-2 pt-2">
+                <button onclick="closeDeleteModal()" class="w-1/2 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-sm transition">취소</button>
+                <button id="confirm-delete-btn" class="w-1/2 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-xl text-sm transition">삭제하기</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 토스트 알림 컨테이너 -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col space-y-2 pointer-events-none"></div>
+
+    <script>
+        // ==========================================
+        // 1. 전역 상태 및 초기화 (로컬 저장소 미사용)
+        // ==========================================
+        const isUrlConfigured = DEFAULT_GAS_URL && DEFAULT_GAS_URL.startsWith("https://script.google.com/");
+        const gasUrl = isUrlConfigured ? DEFAULT_GAS_URL.trim() : "";
+        const sheetViewUrl = DEFAULT_SHEET_URL.trim();
+        let records = []; // 구글 시트에서 불러온 데이터만 메모리에 유지
+        let deleteTargetId = null;
+        let isSubmitting = false;
+
+        // 서명 패드 관련 변수
+        const canvas = document.getElementById('signature-pad');
+        const ctx = canvas.getContext('2d');
+        let isDrawing = false;
+        let hasSigned = false;
+
+        window.addEventListener('DOMContentLoaded', () => {
+            lucide.createIcons();
+            setDefaultDateTime();
+            initSignaturePad();
+            updateConnectionUI();
+
+            if (gasUrl) {
+                fetchRecordsFromSheet();
+            } else {
+                renderEmptyConnectionGuide();
+            }
+        });
+
+        window.addEventListener('resize', resizeCanvas);
+
+        // ==========================================
+        // 2. 날짜/시간 및 편의 기능
+        // ==========================================
+        function setDefaultDateTime() {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+            const hours = String(now.getHours()).padStart(2, '0');
+            const minutes = String(now.getMinutes()).padStart(2, '0');
+
+            document.getElementById('input-date').value = `${year}-${month}-${day}`;
+            document.getElementById('input-time').value = `${hours}:${minutes}`;
+        }
+
+        function addSymptom(text) {
+            const input = document.getElementById('input-symptom');
+            if (!input.value.trim()) {
+                input.value = text;
+            } else if (!input.value.includes(text)) {
+                input.value += `, ${text}`;
+            }
+        }
+
+        // ==========================================
+        // 3. 학생 서명 패드 (마우스 & 터치 지원)
+        // ==========================================
+        function resizeCanvas() {
+            const rect = canvas.parentElement.getBoundingClientRect();
+            const tempImage = hasSigned ? canvas.toDataURL() : null;
+            canvas.width = rect.width;
+            canvas.height = rect.height;
+            ctx.lineWidth = 2.5;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = '#0f172a';
+
+            if (tempImage) {
+                const img = new Image();
+                img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                img.src = tempImage;
+            }
+        }
+
+        function initSignaturePad() {
+            resizeCanvas();
+
+            const getPos = (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                return {
+                    x: clientX - rect.left,
+                    y: clientY - rect.top
+                };
+            };
+
+            const startDraw = (e) => {
+                e.preventDefault();
+                isDrawing = true;
+                hasSigned = true;
+                document.getElementById('signature-placeholder').classList.add('hidden');
+                const pos = getPos(e);
+                ctx.beginPath();
+                ctx.moveTo(pos.x, pos.y);
+            };
+
+            const draw = (e) => {
+                if (!isDrawing) return;
+                e.preventDefault();
+                const pos = getPos(e);
+                ctx.lineTo(pos.x, pos.y);
+                ctx.stroke();
+            };
+
+            const endDraw = () => {
+                isDrawing = false;
+            };
+
+            canvas.addEventListener('mousedown', startDraw);
+            canvas.addEventListener('mousemove', draw);
+            window.addEventListener('mouseup', endDraw);
+
+            canvas.addEventListener('touchstart', startDraw, { passive: false });
+            canvas.addEventListener('touchmove', draw, { passive: false });
+            canvas.addEventListener('touchend', endDraw);
+        }
+
+        function clearSignature() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            hasSigned = false;
+            document.getElementById('signature-placeholder').classList.remove('hidden');
+        }
+
+        function loadSignatureFromDataURL(dataUrl) {
+            clearSignature();
+            if (!dataUrl || !dataUrl.startsWith('data:image')) return;
+            const img = new Image();
+            img.onload = () => {
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                hasSigned = true;
+                document.getElementById('signature-placeholder').classList.add('hidden');
+            };
+            img.src = dataUrl;
+        }
+
+        // ==========================================
+        // 4. Google Apps Script 백엔드 통신 (조회/저장/수정/삭제)
+        // ==========================================
+        async function fetchRecordsFromSheet() {
+            if (!gasUrl) {
+                renderEmptyConnectionGuide();
+                showToast('index.html 코드 상단의 DEFAULT_GAS_URL에 웹 앱 URL을 입력해 주세요.', 'warning');
+                return;
+            }
+
+            const loadingEl = document.getElementById('loading-state');
+            const containerEl = document.getElementById('records-container');
+            const refreshIcon = document.getElementById('refresh-icon');
+
+            loadingEl.classList.remove('hidden');
+            containerEl.classList.add('hidden');
+            refreshIcon.classList.add('animate-spin');
+
+            try {
+                const response = await fetch(gasUrl, {
+                    method: 'GET',
+                    redirect: 'follow'
+                });
+                const result = await response.json();
+
+                if (result.status === 'success') {
+                    records = result.data || [];
+                    renderRecords();
+                } else {
+                    throw new Error(result.message || '데이터 로드 실패');
+                }
+            } catch (error) {
+                console.error('Fetch Error:', error);
+                showToast('구글 시트 데이터를 불러오지 못했습니다. URL과 배포 권한을 확인하세요.', 'warning');
+                containerEl.innerHTML = `
+                    <div class="p-10 text-center space-y-2 text-rose-600">
+                        <i data-lucide="alert-triangle" class="w-8 h-8 mx-auto"></i>
+                        <p class="text-sm font-bold">구글 스프레드시트 연결 오류</p>
+                        <p class="text-xs text-slate-500">index.html 상단의 DEFAULT_GAS_URL 및 Apps Script 배포 권한('모든 사용자')을 확인해 주세요.</p>
+                    </div>
+                `;
+                lucide.createIcons();
+            } finally {
+                loadingEl.classList.add('hidden');
+                containerEl.classList.remove('hidden');
+                refreshIcon.classList.remove('animate-spin');
+            }
+        }
+
+        document.getElementById('medication-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            if (!gasUrl) {
+                showToast('index.html 파일 상단의 DEFAULT_GAS_URL 변수에 웹 앱 URL을 먼저 설정해 주세요.', 'warning');
+                return;
+            }
+
+            if (!hasSigned) {
+                showToast('학생 수령 서명이 필요합니다.', 'warning');
+                return;
+            }
+
+            if (isSubmitting) return;
+            isSubmitting = true;
+
+            const submitBtn = document.getElementById('submit-btn');
+            const submitText = document.getElementById('submit-btn-text');
+            const originalBtnText = submitText.textContent;
+            
+            submitBtn.disabled = true;
+            submitText.textContent = '구글 시트에 저장 중...';
+
+            const editId = document.getElementById('record-id').value;
+            const recordData = {
+                action: editId ? 'update' : 'create',
+                id: editId || 'MED-' + Date.now(),
+                date: document.getElementById('input-date').value,
+                time: document.getElementById('input-time').value,
+                studentClass: document.getElementById('input-class').value,
+                studentName: document.getElementById('input-student').value.trim(),
+                symptom: document.getElementById('input-symptom').value.trim(),
+                medicine: document.getElementById('input-medicine').value.trim(),
+                quantity: document.getElementById('input-quantity').value.trim(),
+                supervisor: document.getElementById('input-supervisor').value.trim(),
+                parentContact: document.getElementById('input-parent-contact').value,
+                memo: document.getElementById('input-memo').value.trim(),
+                // 구글 셀 용량(50,000자) 초과 방지를 위해 서명 이미지를 적절한 해상도 PNG로 추출
+                signature: getCompressedSignature()
+            };
+
+            try {
+                // Google Apps Script CORS 대응을 위해 text/plain으로 전송
+                const response = await fetch(gasUrl, {
+                    method: 'POST',
+                    redirect: 'follow',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(recordData)
+                });
+                const result = await response.json();
+
+                if (result.status === 'created' || result.status === 'updated') {
+                    showToast(editId ? '구글 시트 기록이 수정되었습니다.' : '구글 시트에 성공적으로 기록되었습니다.', 'success');
+                    resetForm();
+                    await fetchRecordsFromSheet();
+                } else {
+                    throw new Error(result.message || '저장 실패');
+                }
+            } catch (error) {
+                console.error('Save Error:', error);
+                showToast('구글 시트 저장 중 오류가 발생했습니다.', 'warning');
+            } finally {
+                isSubmitting = false;
+                submitBtn.disabled = false;
+                if (document.getElementById('record-id').value === '') {
+                    submitText.textContent = '구글 시트에 기록하기';
+                } else {
+                    submitText.textContent = originalBtnText;
+                }
+            }
+        });
+
+        // 서명 이미지 데이터 크기를 가볍게 최적화하여 구글 시트 셀에 안전하게 저장
+        function getCompressedSignature() {
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = 240;
+            tempCanvas.height = 90;
+            const tempCtx = tempCanvas.getContext('2d');
+            tempCtx.drawImage(canvas, 0, 0, tempCanvas.width, tempCanvas.height);
+            return tempCanvas.toDataURL('image/png');
+        }
+
+        function editRecord(id) {
+            const record = records.find(r => r.id === id);
+            if (!record) return;
+
+            document.getElementById('record-id').value = record.id;
+            document.getElementById('input-date').value = record.date;
+            document.getElementById('input-time').value = record.time;
+            document.getElementById('input-class').value = record.studentClass;
+            document.getElementById('input-student').value = record.studentName;
+            document.getElementById('input-symptom').value = record.symptom;
+            document.getElementById('input-medicine').value = record.medicine;
+            document.getElementById('input-quantity').value = record.quantity;
+            document.getElementById('input-supervisor').value = record.supervisor;
+            document.getElementById('input-parent-contact').value = record.parentContact;
+            document.getElementById('input-memo').value = record.memo;
+
+            loadSignatureFromDataURL(record.signature);
+
+            document.getElementById('form-title').textContent = '약품 지급 기록 수정';
+            document.getElementById('edit-mode-badge').classList.remove('hidden');
+            document.getElementById('cancel-edit-btn').classList.remove('hidden');
+            document.getElementById('submit-btn-text').textContent = '수정 내용 구글 시트에 반영';
+            document.getElementById('submit-btn').classList.replace('bg-emerald-600', 'bg-amber-600');
+            document.getElementById('submit-btn').classList.replace('hover:bg-emerald-700', 'hover:bg-amber-700');
+
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function resetForm() {
+            const currentSupervisor = document.getElementById('input-supervisor').value;
+            document.getElementById('medication-form').reset();
+            document.getElementById('record-id').value = '';
+            document.getElementById('input-class').value = '';
+            document.getElementById('input-quantity').value = '1정';
+            document.getElementById('input-supervisor').value = currentSupervisor;
+            setDefaultDateTime();
+            clearSignature();
+
+            document.getElementById('form-title').textContent = '새 약품 지급 기록';
+            document.getElementById('edit-mode-badge').classList.add('hidden');
+            document.getElementById('cancel-edit-btn').classList.add('hidden');
+            document.getElementById('submit-btn-text').textContent = '구글 시트에 기록하기';
+            document.getElementById('submit-btn').classList.replace('bg-amber-600', 'bg-emerald-600');
+            document.getElementById('submit-btn').classList.replace('hover:bg-amber-700', 'hover:bg-emerald-700');
+        }
+
+        function openDeleteModal(id) {
+            deleteTargetId = id;
+            const modal = document.getElementById('delete-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeDeleteModal() {
+            deleteTargetId = null;
+            const modal = document.getElementById('delete-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        document.getElementById('confirm-delete-btn').addEventListener('click', async () => {
+            if (!deleteTargetId || !gasUrl) return;
+            
+            const btn = document.getElementById('confirm-delete-btn');
+            btn.disabled = true;
+            btn.textContent = '삭제 중...';
+
+            try {
+                const response = await fetch(gasUrl, {
+                    method: 'POST',
+                    redirect: 'follow',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ action: 'delete', id: deleteTargetId })
+                });
+                const result = await response.json();
+
+                if (result.status === 'deleted') {
+                    if (document.getElementById('record-id').value === deleteTargetId) {
+                        resetForm();
+                    }
+                    closeDeleteModal();
+                    showToast('구글 시트에서 기록이 삭제되었습니다.', 'info');
+                    await fetchRecordsFromSheet();
+                } else {
+                    throw new Error(result.message || '삭제 실패');
+                }
+            } catch (error) {
+                console.error('Delete Error:', error);
+                showToast('삭제 처리 중 오류가 발생했습니다.', 'warning');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '삭제하기';
+            }
+        });
+
+        // ==========================================
+        // 5. 화면 렌더링 및 통계 업데이트
+        // ==========================================
+        function renderEmptyConnectionGuide() {
+            const container = document.getElementById('records-container');
+            container.innerHTML = `
+                <div class="p-12 text-center space-y-3">
+                    <div class="w-12 h-12 bg-amber-50 text-amber-500 rounded-2xl flex items-center justify-center mx-auto">
+                        <i data-lucide="code-2" class="w-6 h-6"></i>
+                    </div>
+                    <h3 class="text-base font-bold text-slate-800">구글 앱스 스크립트 URL 설정이 필요합니다</h3>
+                    <p class="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                        Google Apps Script에서 웹 앱으로 배포한 후 발급된 URL을<br>
+                        <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700 font-mono">index.html</code> 상단의 <code class="bg-slate-100 px-1.5 py-0.5 rounded text-emerald-700 font-mono font-bold">DEFAULT_GAS_URL</code> 변수에 입력해 주세요.
+                    </p>
+                </div>
+            `;
+            lucide.createIcons();
+        }
+
+        function renderRecords() {
+            const container = document.getElementById('records-container');
+            const keyword = document.getElementById('search-input').value.toLowerCase().trim();
+            const filterClass = document.getElementById('filter-class').value;
+            const filterDate = document.getElementById('filter-date').value;
+
+            updateStats();
+
+            const filtered = records.filter(item => {
+                const matchClass = !filterClass || item.studentClass === filterClass;
+                const matchDate = !filterDate || item.date === filterDate;
+                const matchKeyword = !keyword || [
+                    item.studentName,
+                    item.studentClass,
+                    item.symptom,
+                    item.medicine,
+                    item.supervisor,
+                    item.memo
+                ].some(field => (field || '').toLowerCase().includes(keyword));
+                return matchClass && matchDate && matchKeyword;
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = `
+                    <div class="p-12 text-center text-slate-400 space-y-2">
+                        <i data-lucide="folder-open" class="w-10 h-10 mx-auto text-slate-300"></i>
+                        <p class="text-sm font-medium text-slate-500">조회된 약품 지급 기록이 없습니다.</p>
+                        <p class="text-xs">좌측 입력 폼에서 새로운 약품 지급 내역을 기록해 주세요.</p>
+                    </div>
+                `;
+                lucide.createIcons();
+                return;
+            }
+
+            container.innerHTML = filtered.map(item => {
+                const isParentContacted = !(item.parentContact || '').startsWith('미연락');
+                const badgeStyle = isParentContacted 
+                    ? 'bg-amber-50 text-amber-700 border-amber-200' 
+                    : 'bg-slate-100 text-slate-600 border-slate-200';
+                const hasValidSignature = item.signature && item.signature.startsWith('data:image');
+
+                return `
+                <div class="p-5 hover:bg-slate-50/80 transition group">
+                    <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                        <!-- 좌측 주요 정보 -->
+                        <div class="space-y-2 flex-1">
+                            <div class="flex flex-wrap items-center gap-2 text-xs">
+                                <span class="font-semibold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-md flex items-center space-x-1">
+                                    <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-500"></i>
+                                    <span>${escapeHtml(item.date)}</span>
+                                    <span class="text-slate-400">|</span>
+                                    <i data-lucide="clock" class="w-3.5 h-3.5 text-slate-500"></i>
+                                    <span>${escapeHtml(item.time)}</span>
+                                </span>
+                                <span class="px-2.5 py-1 rounded-md border font-medium ${badgeStyle}">
+                                    학부모: ${escapeHtml(item.parentContact)}
+                                </span>
+                            </div>
+
+                            <div>
+                                <div class="flex items-center space-x-2">
+                                    <span class="px-2 py-0.5 text-xs font-bold bg-indigo-50 text-indigo-700 rounded-md border border-indigo-100">${escapeHtml(item.studentClass)}</span>
+                                    <h3 class="text-base font-bold text-slate-900">${escapeHtml(item.studentName)}</h3>
+                                </div>
+                                <div class="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
+                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-rose-50 text-rose-700 font-medium text-xs">
+                                        증상: ${escapeHtml(item.symptom)}
+                                    </span>
+                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 font-bold text-xs">
+                                        지급: ${escapeHtml(item.medicine)} (${escapeHtml(item.quantity)})
+                                    </span>
+                                </div>
+                            </div>
+
+                            ${item.memo ? `
+                                <p class="text-xs text-slate-600 bg-slate-100/80 p-2.5 rounded-lg border border-slate-200/60">
+                                    <span class="font-semibold text-slate-700">메모:</span> ${escapeHtml(item.memo)}
+                                </p>
+                            ` : ''}
+
+                            <div class="text-xs text-slate-400 pt-0.5">
+                                확인 사감: <strong class="text-slate-600">${escapeHtml(item.supervisor)}</strong> 선생님
+                            </div>
+                        </div>
+
+                        <!-- 우측 서명 이미지 및 수정/삭제 버튼 -->
+                        <div class="flex sm:flex-col items-center sm:items-end justify-between gap-3 border-t sm:border-t-0 pt-3 sm:pt-0 border-slate-100">
+                            <div class="bg-white border border-slate-200 rounded-xl p-1.5 text-center w-28">
+                                ${hasValidSignature 
+                                    ? `<img src="${item.signature}" alt="학생서명" class="h-10 w-full object-contain mx-auto">`
+                                    : `<div class="h-10 flex items-center justify-center text-[11px] text-slate-400">서명 데이터</div>`
+                                }
+                                <span class="block text-[10px] text-slate-400 border-t border-slate-100 mt-1 pt-0.5">학생 서명</span>
+                            </div>
+
+                            <div class="flex items-center space-x-1.5">
+                                <button onclick="editRecord('${item.id}')" class="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-amber-700 bg-white hover:bg-amber-50 border border-slate-200 rounded-lg flex items-center space-x-1 transition">
+                                    <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                                    <span>수정</span>
+                                </button>
+                                <button onclick="openDeleteModal('${item.id}')" class="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-200 rounded-lg flex items-center space-x-1 transition">
+                                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                    <span>삭제</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                `;
+            }).join('');
+
+            lucide.createIcons();
+        }
+
+        function updateStats() {
+            const now = new Date();
+            const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+            
+            document.getElementById('stat-total').textContent = `${records.length}건`;
+            document.getElementById('stat-today').textContent = `${records.filter(r => r.date === todayStr).length}건`;
+            document.getElementById('stat-parent').textContent = `${records.filter(r => !(r.parentContact || '').startsWith('미연락')).length}건`;
+        }
+
+        // ==========================================
+        // 6. 연동 상태 UI 및 CSV 내보내기
+        // ==========================================
+        function updateConnectionUI() {
+            const dot = document.getElementById('sync-dot');
+            const text = document.getElementById('sync-text');
+            const sheetLink = document.getElementById('open-sheet-link');
+
+            if (gasUrl) {
+                dot.classList.remove('bg-rose-500');
+                dot.classList.add('bg-emerald-400');
+                text.textContent = 'Google Sheets 연결됨';
+            } else {
+                dot.classList.remove('bg-emerald-400');
+                dot.classList.add('bg-rose-500');
+                text.textContent = '코드 내 URL 미설정';
+            }
+
+            if (sheetViewUrl) {
+                sheetLink.href = sheetViewUrl;
+                sheetLink.classList.remove('hidden');
+            } else {
+                sheetLink.classList.add('hidden');
+            }
+        }
+
+        function exportToCSV() {
+            if (records.length === 0) {
+                showToast('내보낼 기록이 없습니다.', 'warning');
+                return;
+            }
+
+            const headers = ['날짜', '지급시간', '학반', '학생이름', '주요증상', '약품명', '지급수량', '사감선생님', '학부모연락여부', '기타메모', '학생서명여부'];
+            const rows = records.map(r => [
+                r.date,
+                r.time,
+                `"${(r.studentClass || '').replace(/"/g, '""')}"`,
+                `"${(r.studentName || '').replace(/"/g, '""')}"`,
+                `"${(r.symptom || '').replace(/"/g, '""')}"`,
+                `"${(r.medicine || '').replace(/"/g, '""')}"`,
+                `"${(r.quantity || '').replace(/"/g, '""')}"`,
+                `"${(r.supervisor || '').replace(/"/g, '""')}"`,
+                `"${(r.parentContact || '').replace(/"/g, '""')}"`,
+                `"${(r.memo || '').replace(/"/g, '""')}"`,
+                r.signature ? '서명완료' : '미서명'
+            ]);
+
+            const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            
+            const link = document.createElement('a');
+            const today = new Date().toISOString().slice(0, 10);
+            link.setAttribute('href', url);
+            link.setAttribute('download', `기숙사_약품_관리대장_${today}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+        }
+
+        // ==========================================
+        // 7. 유틸리티
+        // ==========================================
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str).replace(/[&<>"']/g, match => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            }[match]));
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            
+            const colors = {
+                success: 'bg-slate-900 text-white border-l-4 border-emerald-500',
+                warning: 'bg-slate-900 text-white border-l-4 border-amber-500',
+                info: 'bg-slate-900 text-white border-l-4 border-blue-500'
+            };
+
+            toast.className = `${colors[type]} px-4 py-3 rounded-xl shadow-lg text-xs font-medium flex items-center space-x-2 transform transition-all duration-300 translate-y-2 opacity-0`;
+            toast.innerHTML = `<span>${message}</span>`;
+            
+            container.appendChild(toast);
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
